@@ -93,8 +93,8 @@ public class GenCodeTests
             Stickers = [new Sticker { Slot = 2, StickerId = 7203 }],
         };
         var tokens = GenCode.ToGenCode(item).Split(' ');
-        // !gen + 4 base + 10 sticker = 15 tokens
-        Assert.Equal(15, tokens.Length);
+        // !gen + 4 base + 10 sticker + 2 stattrak = 17 tokens
+        Assert.Equal(17, tokens.Length);
         // slot 0: 0 0, slot 1: 0 0, slot 2: 7203 0, slot 3: 0 0, slot 4: 0 0
         Assert.Equal("0",    tokens[5]);  // slot0 id
         Assert.Equal("0",    tokens[6]);  // slot0 wear
@@ -109,8 +109,8 @@ public class GenCodeTests
     {
         var item = new ItemPreviewData { DefIndex = 7, PaintIndex = 474, PaintSeed = 306, PaintWear = 0.5f };
         var tokens = GenCode.ToGenCode(item).Split(' ');
-        // !gen + 4 + 10 = 15
-        Assert.Equal(15, tokens.Length);
+        // !gen + 4 + 10 + 2 stattrak = 17
+        Assert.Equal(17, tokens.Length);
         for (int i = 5; i <= 14; i++)
             Assert.Equal("0", tokens[i]);
     }
@@ -141,10 +141,13 @@ public class GenCodeTests
             Keychains = [new Sticker { Slot = 0, StickerId = 36 }],
         };
         var tokens = GenCode.ToGenCode(item).Split(' ');
-        // !gen + 4 + 10 sticker + 2 keychain = 17
-        Assert.Equal(17, tokens.Length);
+        // Includes keychain pair, stattrak suffix and mandatory kd detail block.
+        Assert.Equal(31, tokens.Length);
         Assert.Equal("36", tokens[15]);
         Assert.Equal("0",  tokens[16]);
+        Assert.Equal("0",  tokens[17]);
+        Assert.Equal("0",  tokens[18]);
+        Assert.Equal("kd", tokens[19]);
     }
 
     [Fact]
@@ -156,8 +159,10 @@ public class GenCodeTests
             Keychains = [new Sticker { Slot = 2, StickerId = 36 }],
         };
         var tokens = GenCode.ToGenCode(item).Split(' ');
-        // Only 1 keychain pair appended, no padding to slot 2
-        Assert.Equal(17, tokens.Length);
+        // Only 1 keychain pair appended, no keychain slot padding.
+        Assert.Equal(31, tokens.Length);
+        Assert.Equal("36", tokens[15]);
+        Assert.Equal("0",  tokens[16]);
     }
 
     // -------------------------------------------------------------------------
@@ -205,7 +210,7 @@ public class GenCodeTests
     public void ParseGenCode_Stickers_FromPaddedSlots()
     {
         // slot2 = 7203, others empty
-        var item = GenCode.ParseGenCode("!gen 7 474 306 0.22540508 0 0 0 0 7203 0 0 0 0 0");
+        var item = GenCode.ParseGenCode("!gen 7 474 306 0.22540508 0 0 0 0 7203 0 0 0 0 0 0 0");
         Assert.Single(item.Stickers);
         Assert.Equal(7203u, item.Stickers[0].StickerId);
         Assert.Equal(2u, item.Stickers[0].Slot);
@@ -214,7 +219,7 @@ public class GenCodeTests
     [Fact]
     public void ParseGenCode_MultipleStickers()
     {
-        var item = GenCode.ParseGenCode("!gen 7 474 306 0.22540508 7436 0 5144 0 0 0 0 0 0 0");
+        var item = GenCode.ParseGenCode("!gen 7 474 306 0.22540508 7436 0 5144 0 0 0 0 0 0 0 0 0");
         Assert.Equal(2, item.Stickers.Count);
         var ids = item.Stickers.Select(s => s.StickerId).ToHashSet();
         Assert.Contains(7436u, ids);
@@ -224,7 +229,7 @@ public class GenCodeTests
     [Fact]
     public void ParseGenCode_StickerWear()
     {
-        var item = GenCode.ParseGenCode("!gen 7 474 306 0.5 7203 0.25 0 0 0 0 0 0 0 0");
+        var item = GenCode.ParseGenCode("!gen 7 474 306 0.5 7203 0.25 0 0 0 0 0 0 0 0 0 0");
         Assert.Single(item.Stickers);
         Assert.NotNull(item.Stickers[0].Wear);
         Assert.Equal(0.25f, item.Stickers[0].Wear!.Value, precision: 6);
@@ -250,10 +255,8 @@ public class GenCodeTests
             Keychains = [new Sticker { Slot = 0, StickerId = 37, Wear = 0.0f, PaintKit = 929 }],
         };
         var code = GenCode.ToGenCode(item, "");
-        var tokens = code.Split(' ');
-        Assert.Equal("37",  tokens[tokens.Length - 3]);
-        Assert.Equal("0",   tokens[tokens.Length - 2]);
-        Assert.Equal("929", tokens[tokens.Length - 1]);
+        Assert.Contains("37 0 929", code);
+        Assert.Contains("kd 1 0 37", code);
     }
 
     [Fact]
@@ -265,9 +268,8 @@ public class GenCodeTests
             Keychains = [new Sticker { Slot = 0, StickerId = 36, Wear = 0.0f }],
         };
         var code = GenCode.ToGenCode(item, "");
-        var tokens = code.Split(' ');
-        Assert.Equal("36", tokens[tokens.Length - 2]);
-        Assert.Equal("0",  tokens[tokens.Length - 1]);
+        Assert.Contains("36 0", code);
+        Assert.Contains("kd 1 0 36", code);
     }
 
     // -------------------------------------------------------------------------
@@ -279,10 +281,8 @@ public class GenCodeTests
     {
         const string slabUrl = "steam://run/730//+csgo_econ_action_preview%20819181994A8BA181A982B189E981F181238086898191A4E1208698F309C9";
         var code = GenCode.GenCodeFromLink(slabUrl, "");
-        var tokens = code.Split(' ');
-        Assert.Equal("37",  tokens[tokens.Length - 3]);
-        Assert.Equal("0",   tokens[tokens.Length - 2]);
-        Assert.Equal("929", tokens[tokens.Length - 1]);
+        Assert.Contains("37 0 929", code);
+        Assert.Contains("kd 1 0 37", code);
     }
 
     // -------------------------------------------------------------------------
@@ -292,7 +292,7 @@ public class GenCodeTests
     [Fact]
     public void ParseGenCode_Keychain_AfterStickers()
     {
-        var item = GenCode.ParseGenCode("7 941 2 0.22540508 0 0 0 0 0 0 0 0 0 0 36 0");
+        var item = GenCode.ParseGenCode("7 941 2 0.22540508 0 0 0 0 0 0 0 0 0 0 36 0 0 0");
         Assert.Single(item.Keychains);
         Assert.Equal(36u, item.Keychains[0].StickerId);
     }

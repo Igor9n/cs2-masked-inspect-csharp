@@ -68,6 +68,95 @@ public static class GenCode
         return result;
     }
 
+    private static List<string> SerializePlacementDetails(IReadOnlyList<Sticker> stickers, string marker)
+    {
+        var filtered = new List<Sticker>();
+        foreach (var s in stickers)
+        {
+            if (s.StickerId != 0) filtered.Add(s);
+        }
+
+        if (filtered.Count == 0)
+            return new List<string>();
+
+        filtered.Sort((a, b) => a.Slot.CompareTo(b.Slot));
+
+        var result = new List<string> { marker, filtered.Count.ToString(CultureInfo.InvariantCulture) };
+        foreach (var s in filtered)
+        {
+            result.Add(s.Slot.ToString(CultureInfo.InvariantCulture));
+            result.Add(s.StickerId.ToString(CultureInfo.InvariantCulture));
+            result.Add(FormatFloat(s.Wear ?? 0f));
+            result.Add(FormatFloat(s.Scale ?? 0f));
+            result.Add(FormatFloat(s.Rotation ?? 0f));
+            result.Add(FormatFloat(s.OffsetX ?? 0f));
+            result.Add(FormatFloat(s.OffsetY ?? 0f));
+            result.Add(FormatFloat(s.OffsetZ ?? 0f));
+            result.Add(s.Pattern.ToString(CultureInfo.InvariantCulture));
+            result.Add((s.PaintKit ?? 0u).ToString(CultureInfo.InvariantCulture));
+        }
+
+        return result;
+    }
+
+    private static bool NeedsStickerDetailBlock(IReadOnlyList<Sticker> stickers)
+    {
+        foreach (var s in stickers)
+        {
+            if (
+                s.StickerId != 0
+                && (
+                    s.Scale.HasValue
+                    || s.Rotation.HasValue
+                    || s.OffsetX.HasValue
+                    || s.OffsetY.HasValue
+                    || s.OffsetZ.HasValue
+                    || s.Pattern != 0
+                    || s.PaintKit.HasValue
+                )
+            )
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static (List<Sticker> Parsed, int NextIndex) ParsePlacementDetails(List<string> tokens, int start)
+    {
+        var parsed = new List<Sticker>();
+
+        if (start + 1 >= tokens.Count)
+            throw new ArgumentException("Malformed detail block: missing record count.");
+
+        int records = int.Parse(tokens[start + 1], CultureInfo.InvariantCulture);
+        int i = start + 2;
+
+        for (int r = 0; r < records; r++)
+        {
+            if (i + 9 >= tokens.Count)
+                throw new ArgumentException("Malformed detail block: truncated record.");
+
+            parsed.Add(new Sticker
+            {
+                Slot = uint.Parse(tokens[i], CultureInfo.InvariantCulture),
+                StickerId = uint.Parse(tokens[i + 1], CultureInfo.InvariantCulture),
+                Wear = float.Parse(tokens[i + 2], CultureInfo.InvariantCulture),
+                Scale = float.Parse(tokens[i + 3], CultureInfo.InvariantCulture),
+                Rotation = float.Parse(tokens[i + 4], CultureInfo.InvariantCulture),
+                OffsetX = float.Parse(tokens[i + 5], CultureInfo.InvariantCulture),
+                OffsetY = float.Parse(tokens[i + 6], CultureInfo.InvariantCulture),
+                OffsetZ = float.Parse(tokens[i + 7], CultureInfo.InvariantCulture),
+                Pattern = uint.Parse(tokens[i + 8], CultureInfo.InvariantCulture),
+                PaintKit = uint.Parse(tokens[i + 9], CultureInfo.InvariantCulture),
+            });
+            i += 10;
+        }
+
+        return (parsed, i);
+    }
+
     /// <summary>
     /// Convert an <see cref="ItemPreviewData"/> to a gen code string.
     /// </summary>
@@ -87,6 +176,14 @@ public static class GenCode
 
         parts.AddRange(SerializeStickerPairs(item.Stickers, 5));
         parts.AddRange(SerializeStickerPairs(item.Keychains, null));
+        parts.Add(item.KillEaterScoreType.ToString(CultureInfo.InvariantCulture));
+        parts.Add(item.KillEaterValue.ToString(CultureInfo.InvariantCulture));
+
+        if (NeedsStickerDetailBlock(item.Stickers))
+            parts.AddRange(SerializePlacementDetails(item.Stickers, "sd"));
+
+        if (item.Keychains.Count != 0)
+            parts.AddRange(SerializePlacementDetails(item.Keychains, "kd"));
 
         string payload = string.Join(" ", parts);
         return string.IsNullOrEmpty(prefix) ? payload : $"{prefix} {payload}";
@@ -163,6 +260,61 @@ public static class GenCode
         uint paintSeed  = uint.Parse(tokens[2]);
         float paintWear = float.Parse(tokens[3], CultureInfo.InvariantCulture);
         var rest = tokens.GetRange(4, tokens.Count - 4);
+        uint killEaterScoreType = 0;
+        uint killEaterValue = 0;
+        List<Sticker>? detailedStickers = null;
+        List<Sticker>? detailedKeychains = null;
+
+        int detailStart = -1;
+        for (int idx = 0; idx < rest.Count; idx++)
+        {
+            if (rest[idx] == "sd" || rest[idx] == "kd")
+            {
+                detailStart = idx;
+                break;
+            }
+        }
+
+        if (detailStart >= 0)
+        {
+            var detailTokens = rest.GetRange(detailStart, rest.Count - detailStart);
+            rest = rest.GetRange(0, detailStart);
+
+            int i = 0;
+            while (i < detailTokens.Count)
+            {
+                var marker = detailTokens[i];
+                if (marker != "sd" && marker != "kd")
+                    throw new ArgumentException("Malformed detail blocks: unknown marker token.");
+
+                var parsed = ParsePlacementDetails(detailTokens, i);
+                if (marker == "sd")
+                    detailedStickers = parsed.Parsed;
+                else
+                    detailedKeychains = parsed.Parsed;
+
+                i = parsed.NextIndex;
+            }
+        }
+
+        if (rest.Count >= 3)
+        {
+            int stPos = rest.IndexOf("st");
+            if (stPos >= 0 && stPos + 2 < rest.Count)
+            {
+                killEaterScoreType = uint.Parse(rest[stPos + 1], CultureInfo.InvariantCulture);
+                killEaterValue = uint.Parse(rest[stPos + 2], CultureInfo.InvariantCulture);
+                rest = rest.GetRange(0, stPos);
+            }
+        }
+
+        if (rest.Count >= 2)
+        {
+            int last = rest.Count - 1;
+            killEaterScoreType = uint.Parse(rest[last - 1], CultureInfo.InvariantCulture);
+            killEaterValue = uint.Parse(rest[last], CultureInfo.InvariantCulture);
+            rest = rest.GetRange(0, last - 1);
+        }
 
         var stickers  = new List<Sticker>();
         var keychains = new List<Sticker>();
@@ -187,12 +339,20 @@ public static class GenCode
                 keychains.Add(new Sticker { Slot = (uint)(i / 2), StickerId = sid, Wear = wear });
         }
 
+        if (detailedStickers != null)
+            stickers = detailedStickers;
+
+        if (detailedKeychains != null)
+            keychains = detailedKeychains;
+
         return new ItemPreviewData
         {
             DefIndex   = defIndex,
             PaintIndex = paintIndex,
             PaintSeed  = paintSeed,
             PaintWear  = paintWear,
+            KillEaterScoreType = killEaterScoreType,
+            KillEaterValue = killEaterValue,
             Stickers   = stickers,
             Keychains  = keychains,
         };

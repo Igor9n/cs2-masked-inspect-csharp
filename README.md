@@ -82,11 +82,13 @@ Gen codes are space-separated command strings used on CS2 community servers to s
 
 Format:
 ```
-!gen {defindex} {paintindex} {paintseed} {paintwear} [{s0_id} {s0_wear} ... {s4_id} {s4_wear}] [{kc_id} {kc_wear} ...]
+!gen {defindex} {paintindex} {paintseed} {paintwear} [{s0_id} {s0_wear} ... {s4_id} {s4_wear}] [{kc_id} {kc_wear} ...] {scoreType} {kills} [sd {n} ...] [kd {n} ...]
 ```
 
 - Stickers are always represented as 5 slot pairs (padded with `0 0` for empty slots)
 - Keychains are appended without padding, only for present slots
+- StatTrak is appended as a mandatory numeric suffix: `{scoreType} {kills}` (`0 0` means no StatTrak value)
+- Optional `sd`/`kd` blocks preserve exact placement (slot, scale, rotation, offsets, pattern, paintKit) for stickers/keychains
 - Float values have trailing zeros stripped (max 8 decimal places); `0.0` becomes `"0"`
 
 ### Generate a Steam inspect URL from parameters
@@ -118,7 +120,7 @@ var item = new ItemPreviewData
 };
 
 string code = GenCode.ToGenCode(item);
-// "!gen 7 474 306 0.22540508 0 0 0 0 7203 0 0 0 0 0"
+// "!gen 7 474 306 0.22540508 0 0 0 0 7203 0 0 0 0 0 0 0"
 
 string code2 = GenCode.ToGenCode(item, "!g"); // custom prefix
 ```
@@ -128,7 +130,7 @@ string code2 = GenCode.ToGenCode(item, "!g"); // custom prefix
 ```csharp
 using VlyDev.Cs2MaskedInspect;
 
-var item = GenCode.ParseGenCode("!gen 7 474 306 0.22540508 0 0 0 0 7203 0 0 0 0 0");
+var item = GenCode.ParseGenCode("!gen 7 474 306 0.22540508 0 0 0 0 7203 0 0 0 0 0 0 0");
 Console.WriteLine(item.DefIndex);    // 7
 Console.WriteLine(item.PaintIndex);  // 474
 Console.WriteLine(item.PaintSeed);   // 306
@@ -137,11 +139,41 @@ Console.WriteLine(item.PaintWear);   // 0.22540508
 var item2 = GenCode.ParseGenCode("7 474 306 0.22540508"); // prefix is optional
 ```
 
+Exact placement example (includes `sd` block):
+
+```csharp
+var item3 = new ItemPreviewData
+{
+    DefIndex = 7,
+    PaintIndex = 474,
+    PaintSeed = 306,
+    PaintWear = 0.22540508f,
+    Stickers =
+    [
+        new Sticker
+        {
+            Slot = 1,
+            StickerId = 7436,
+            Wear = 0.08f,
+            Scale = 1.2f,
+            Rotation = 123.45f,
+            OffsetX = 0.11f,
+            OffsetY = -0.22f,
+            OffsetZ = 0.33f,
+            Pattern = 9,
+        },
+    ],
+};
+
+string code3 = GenCode.ToGenCode(item3, "");
+// ... 0 0 sd 1 1 7436 0.08 1.2 123.45 0.11 -0.22 0.33 9 0
+```
+
 ### Convert an existing inspect link directly to a gen code
 
 ```csharp
 string code = GenCode.GenCodeFromLink("steam://rungame/730/76561202255233023/+csgo_econ_action_preview%20001A...");
-// "!gen 7 474 306 0.22540508"
+// "!gen 7 474 306 0.22540508 0 0 0 0 0 0 0 0 0 0 0 0"
 ```
 
 ---
